@@ -1,0 +1,738 @@
+# Export the Godot project for every platform on each pull request and push to main.
+# A push to main (or a manual run with "Publish" ticked) also tags a new version, creates a
+# GitHub release and, if you switch them on, uploads to itch.io (DEPLOY_ITCH), Steam (DEPLOY_STEAM) and GOG (DEPLOY_GOG).
+#
+# Values to change for a new game are in the `env` block below.
+# `tools/local-project-setup/run.sh` sets them for a project created from this template.
+# Read docs/guides/how-it-works.md and docs/about/maintainers.md before changing anything else.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  # Only needed if you turn on a merge queue for main.
+  merge_group:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publish a release from main (tag, GitHub release, and itch.io or Steam if switched on)"
+        type: boolean
+        default: false
+
+# Pull requests and feature branches cancel their own superseded runs.
+# Runs on main queue instead, so two pushes can never pick the same version.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  # "true" also uploads releases to itch.io. Needs ITCHIO_USERNAME and the BUTLER_API_KEY secret.
+  # tools/local-project-setup/run.sh switches it on when you give it an itch.io username.
+  DEPLOY_ITCH: "false"
+  ITCHIO_USERNAME: "your-itch-username"
+  # "true" also uploads releases to Steam. Needs the app and depot IDs below and the Steam secrets.
+  # See docs/extras/steam.md. Leave STEAM_BRANCH empty to upload without putting the build live.
+  DEPLOY_STEAM: "false"
+  STEAM_APP_ID: ""
+  STEAM_DEPOT_WINDOWS: ""
+  STEAM_DEPOT_LINUX: ""
+  STEAM_DEPOT_MACOS: ""
+  STEAM_BRANCH: ""
+  # "true" also uploads releases to GOG. Needs the project files in GOG_PROJECT_DIR and the GOG secrets.
+  # See docs/extras/gog.md. Leave GOG_BRANCH empty to upload without choosing a branch.
+  DEPLOY_GOG: "false"
+  GOG_PROJECT_DIR: "gog"
+  GOG_BRANCH: ""
+  PROJECT_NAME: "godot-template"
+  GODOT_PROJECT_DIR: "project"
+  EXPORTS_DIR: "exports"
+  # "true" adds a check that GDScript files are formatted with gdformat. See docs/extras/customizing.md.
+  CHECK_GDSCRIPT: "false"
+  # "true" also exports Android. See docs/guides/releases.md for the signing secrets.
+  BUILD_ANDROID: "false"
+  # Set a platform to "false" to leave it out of the builds, the releases and the stores. At least one must stay "true".
+  BUILD_WEB: "true"
+  BUILD_LINUX: "true"
+  BUILD_WINDOWS: "true"
+  BUILD_MACOS: "true"
+  # "release", "prerelease" or "draft". A draft is only visible to people who can write to the repository
+  # until you publish it on GitHub. See docs/guides/releases.md.
+  RELEASE_TYPE: "release"
+  # "true" also publishes the web build to GitHub Pages. Needs BUILD_WEB, and Settings > Pages > Source: GitHub Actions.
+  DEPLOY_PAGES: "false"
+  # "true" runs GdUnit4 tests before the build. See docs/extras/checks-and-tests.md.
+  RUN_TESTS: "false"
+  # "discord" or "slack" announces each release. Needs the ANNOUNCE_WEBHOOK_URL secret. "none" turns it off.
+  ANNOUNCE: "none"
+  # How many days GitHub keeps the builds of a run (1 to 90).
+  ARTIFACT_RETENTION_DAYS: "14"
+
+jobs:
+  version:
+    name: Version
+    # Draft pull requests are built when they are marked ready for review. The template repository
+    # itself is not built on every push, but a manual run still works there.
+    if: (github.event_name == 'workflow_dispatch' || !github.event.repository.is_template) && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.semver.outputs.version }}
+      tag: ${{ steps.semver.outputs.tag }}
+      publish: ${{ steps.semver.outputs.publish }}
+      android: ${{ steps.semver.outputs.android }}
+      itch: ${{ steps.semver.outputs.itch }}
+      steam: ${{ steps.semver.outputs.steam }}
+      gog: ${{ steps.semver.outputs.gog }}
+      gdscript: ${{ steps.semver.outputs.gdscript }}
+      tests: ${{ steps.semver.outputs.tests }}
+      pages: ${{ steps.semver.outputs.pages }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # Commit messages are only ever read by git and grep, never run as shell code.
+      - name: Work out the version
+        id: semver
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          RUN_NUMBER: ${{ github.run_number }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          AUTO_PUBLISH: ${{ vars.AUTO_PUBLISH }}
+          INPUT_PUBLISH: ${{ inputs.publish }}
+        run: |
+          semver='^v[0-9]+\.[0-9]+\.[0-9]+$'
+
+          # A wrong value in the env block stops the run, so it is noticed on the first pull request.
+          fail() { echo "::error::$1"; exit 1; }
+          case "$RELEASE_TYPE" in release | prerelease | draft) ;; *) fail "RELEASE_TYPE must be release, prerelease or draft, not '$RELEASE_TYPE'." ;; esac
+          case "$ANNOUNCE" in none | discord | slack) ;; *) fail "ANNOUNCE must be none, discord or slack, not '$ANNOUNCE'." ;; esac
+          if ! [[ "$ARTIFACT_RETENTION_DAYS" =~ ^[0-9]+$ ]] || [ "$ARTIFACT_RETENTION_DAYS" -lt 1 ] || [ "$ARTIFACT_RETENTION_DAYS" -gt 90 ]; then
+            fail "ARTIFACT_RETENTION_DAYS must be a whole number from 1 to 90."
+          fi
+          if [ "$BUILD_WEB$BUILD_LINUX$BUILD_WINDOWS$BUILD_MACOS" = falsefalsefalsefalse ]; then
+            fail "Every platform is switched off. Set at least one of BUILD_WEB, BUILD_LINUX, BUILD_WINDOWS and BUILD_MACOS to true."
+          fi
+          if [ "$DEPLOY_PAGES" = true ] && [ "$BUILD_WEB" != true ]; then
+            fail "DEPLOY_PAGES needs BUILD_WEB to be true."
+          fi
+
+          head_msg=$(git log -1 --format=%B)
+          latest=$(git tag --list 'v*' --sort=-v:refname | grep -E "$semver" | head -n1 || true)
+          if [ -n "$latest" ]; then
+            # Markers in every commit since the last release count, so a skipped or replaced run
+            # cannot lose one.
+            messages=$(git log "${latest}..HEAD" --format=%B)
+          else
+            latest=v0.0.0
+            # No release yet: every commit so far counts.
+            messages=$(git log --format=%B)
+          fi
+          echo "Latest version tag: $latest"
+
+          # Pushes to main publish, unless the AUTO_PUBLISH repository variable is "false".
+          # A manual run on main publishes when "Publish" is ticked.
+          publish_wanted=false
+          if [ "$REF" = refs/heads/main ]; then
+            if [ "$EVENT_NAME" = push ]; then
+              if [ "${AUTO_PUBLISH:-true}" = false ]; then
+                echo "::notice::Automatic publishing is off (the AUTO_PUBLISH variable is false). Run this workflow manually and tick Publish to release."
+              else
+                publish_wanted=true
+              fi
+            elif [ "$EVENT_NAME" = workflow_dispatch ] && [ "$INPUT_PUBLISH" = true ]; then
+              publish_wanted=true
+            fi
+          fi
+
+          publish=false
+          tag=""
+          version="${latest}.${RUN_NUMBER}"
+
+          if [ "$publish_wanted" = true ]; then
+            if [ "$PROJECT_NAME" = godot-template ]; then
+              echo "::warning::PROJECT_NAME is still the template placeholder, so nothing will be tagged or published. Run tools/local-project-setup/run.sh or edit the env block in ci.yml."
+            elif [ "$DEPLOY_ITCH" = true ] && [ "$ITCHIO_USERNAME" = your-itch-username ]; then
+              echo "::warning::ITCHIO_USERNAME is still the template placeholder, so nothing will be tagged or published. Run tools/local-project-setup/run.sh or edit the env block in ci.yml."
+            elif [ "$DEPLOY_STEAM" = true ] && [ -z "$STEAM_APP_ID" ]; then
+              echo "::warning::DEPLOY_STEAM is true but STEAM_APP_ID is empty, so nothing will be tagged or published. Fill in the Steam values in the env block of ci.yml, see docs/extras/steam.md."
+            elif [ "$DEPLOY_GOG" = true ] && { ! compgen -G "${GOG_PROJECT_DIR}/*.json" > /dev/null || grep -qs REPLACE_ "${GOG_PROJECT_DIR}"/*.json; }; then
+              echo "::warning::DEPLOY_GOG is true but the project files in ${GOG_PROJECT_DIR} are missing or still have REPLACE_ placeholders, so nothing will be tagged or published. See docs/extras/gog.md."
+            elif [ "$EVENT_NAME" = push ] && grep -qiE '\[increment:[[:space:]]*none\]' <<<"$head_msg"; then
+              echo "[increment:none] found: nothing will be tagged or published."
+            else
+              publish=true
+              # Re-running a workflow on an already tagged commit reuses its tag.
+              tag=$(git tag --points-at HEAD | grep -E "$semver" | head -n1 || true)
+              if [ -z "$tag" ]; then
+                IFS=. read -r major minor patch <<<"${latest#v}"
+                if grep -qiE '\[increment:[[:space:]]*major\]' <<<"$messages"; then
+                  major=$((major + 1)); minor=0; patch=0
+                elif grep -qiE '\[increment:[[:space:]]*minor\]' <<<"$messages"; then
+                  minor=$((minor + 1)); patch=0
+                else
+                  patch=$((patch + 1))
+                fi
+                tag="v${major}.${minor}.${patch}"
+              fi
+              version="${tag}.${RUN_NUMBER}"
+
+              # Re-running an old commit must not publish old builds over a newer release.
+              if [ "$RUN_ATTEMPT" -gt 1 ]; then
+                tip=$(gh api "repos/${REPO}/commits/main" --jq .sha 2>/dev/null) || tip=""
+                if [ -n "$tip" ] && [ "$tip" != "$GITHUB_SHA" ]; then
+                  echo "::warning::This is a re-run of a commit that is no longer the tip of main, so nothing will be tagged or published."
+                  publish=false
+                  tag=""
+                  version="${latest}.${RUN_NUMBER}"
+                fi
+              fi
+            fi
+          fi
+
+          echo "Version: $version  Tag: ${tag:-none}  Publish: $publish"
+          {
+            echo "### Version"
+            echo "- Version in the build: $version"
+            echo "- Release tag: ${tag:-none}"
+            echo "- Publishing: $publish"
+          } >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "version=$version"
+            echo "tag=$tag"
+            echo "publish=$publish"
+            echo "android=$BUILD_ANDROID"
+            echo "itch=$DEPLOY_ITCH"
+            echo "steam=$DEPLOY_STEAM"
+            echo "gog=$DEPLOY_GOG"
+            echo "gdscript=$CHECK_GDSCRIPT"
+            echo "tests=$RUN_TESTS"
+            echo "pages=$DEPLOY_PAGES"
+          } >> "$GITHUB_OUTPUT"
+
+  gdscript:
+    name: GDScript format
+    needs: version
+    if: needs.version.outputs.gdscript == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      # The formatter and its version are pinned. Update it on purpose, because a new version can
+      # format the same code differently.
+      GDTOOLKIT_VERSION: "4.5.0"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Check the formatting
+        run: |
+          python3 -m venv "$RUNNER_TEMP/gdtoolkit"
+          "$RUNNER_TEMP/gdtoolkit/bin/pip" install --quiet "gdtoolkit==${GDTOOLKIT_VERSION}"
+          export PATH="$RUNNER_TEMP/gdtoolkit/bin:$PATH"
+          # The script leaves addons and Godot's cache out, and is the same one you run yourself.
+          if ! bash tools/gdscript-format/run.sh --check; then
+            echo "::error::Some GDScript files are not formatted. Run: pip install gdtoolkit==${GDTOOLKIT_VERSION} and then bash tools/gdscript-format/run.sh, and commit the result. See docs/extras/customizing.md."
+            exit 1
+          fi
+
+  tests:
+    name: Tests
+    needs: version
+    if: needs.version.outputs.tests == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    container:
+      image: barichello/godot-ci:4.7.2@sha256:cdcca31e9194fd59a68a63f4b1b9c3981716819c520cd6f7966c5d72ca7246bd
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          lfs: true
+          persist-credentials: false
+
+      - uses: ./.github/actions/godot-prepare
+        with:
+          project-dir: ${{ env.GODOT_PROJECT_DIR }}
+          version: ${{ needs.version.outputs.version }}
+
+      - name: Run the GdUnit4 tests
+        working-directory: ${{ env.GODOT_PROJECT_DIR }}
+        env:
+          GODOT_BIN: /usr/local/bin/godot
+        run: |
+          if [ ! -f addons/gdUnit4/runtest.sh ]; then
+            echo "::error::RUN_TESTS is true but there is no addons/gdUnit4 in ${GODOT_PROJECT_DIR}. Add the GdUnit4 addon, see docs/extras/checks-and-tests.md."
+            exit 1
+          fi
+          chmod +x addons/gdUnit4/runtest.sh
+          addons/gdUnit4/runtest.sh --headless --ignoreHeadlessMode -a res://test
+
+  build:
+    name: Export
+    # A failing test stops the build, so nothing is published. The Tests job is skipped when RUN_TESTS is false.
+    needs: [version, tests]
+    if: ${{ !cancelled() && needs.version.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.tests.result) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    # Godot, export templates, Butler and the Android SDK. Pinned by digest, see the setup guide.
+    container:
+      image: barichello/godot-ci:4.7.2@sha256:cdcca31e9194fd59a68a63f4b1b9c3981716819c520cd6f7966c5d72ca7246bd
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          lfs: true
+          persist-credentials: false
+
+      - uses: ./.github/actions/godot-prepare
+        with:
+          project-dir: ${{ env.GODOT_PROJECT_DIR }}
+          version: ${{ needs.version.outputs.version }}
+
+      - name: Export web, Linux, Windows and macOS
+        working-directory: ${{ env.GODOT_PROJECT_DIR }}
+        run: |
+          presets=()
+          if [ "$BUILD_WEB" = true ]; then presets+=(html); fi
+          if [ "$BUILD_LINUX" = true ]; then presets+=(linux); fi
+          if [ "$BUILD_WINDOWS" = true ]; then presets+=(windows); fi
+          if [ "$BUILD_MACOS" = true ]; then presets+=(macos); fi
+          for preset in "${presets[@]}"; do
+            echo "::group::Export $preset"
+            godot --headless --export-release "$preset"
+            echo "::endgroup::"
+          done
+
+      # Releases are signed in the separate "Android release build" job, which is the only
+      # place the signing key is available. Every other build uses the debug key from the image,
+      # so pull requests do not need any secrets.
+      - name: Export Android with the debug key
+        if: env.BUILD_ANDROID == 'true' && needs.version.outputs.publish != 'true'
+        working-directory: ${{ env.GODOT_PROJECT_DIR }}
+        env:
+          GODOT_ANDROID_KEYSTORE_RELEASE_PATH: /root/debug.keystore
+          GODOT_ANDROID_KEYSTORE_RELEASE_USER: androiddebugkey
+          GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD: android
+        run: |
+          # Android only installs an update with a higher version code, so use the run number.
+          sed -i -E "s/^version\/code=.*/version\/code=${{ github.run_number }}/" export_presets.cfg
+          godot --headless --export-release android
+
+      # Godot can print errors and still exit with 0, so check the files too.
+      - name: Check the exports exist
+        env:
+          PUBLISH: ${{ needs.version.outputs.publish }}
+        run: |
+          expected=()
+          if [ "$BUILD_WEB" = true ]; then expected+=("html/index.html"); fi
+          if [ "$BUILD_LINUX" = true ]; then expected+=("linux/${PROJECT_NAME}.zip"); fi
+          if [ "$BUILD_WINDOWS" = true ]; then expected+=("windows/${PROJECT_NAME}.exe"); fi
+          if [ "$BUILD_MACOS" = true ]; then expected+=("macos/${PROJECT_NAME}.zip"); fi
+          if [ "$BUILD_ANDROID" = true ] && [ "$PUBLISH" != true ]; then expected+=("android/${PROJECT_NAME}.apk"); fi
+          missing=0
+          for file in "${expected[@]}"; do
+            if [ -s "${EXPORTS_DIR}/${file}" ]; then
+              echo "ok       ${EXPORTS_DIR}/${file}"
+            else
+              echo "::error::Missing or empty export: ${EXPORTS_DIR}/${file}"
+              missing=1
+            fi
+          done
+          exit "$missing"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: exports
+          path: ${{ env.EXPORTS_DIR }}
+          if-no-files-found: error
+          retention-days: ${{ env.ARTIFACT_RETENTION_DAYS }}
+
+  android-release:
+    name: Android release build
+    needs: [version, tests]
+    if: ${{ !cancelled() && needs.version.outputs.publish == 'true' && needs.version.outputs.android == 'true' && contains(fromJSON('["success","skipped"]'), needs.tests.result) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    # The signing secrets belong to this environment, so a pull request cannot read them.
+    environment: release
+    container:
+      image: barichello/godot-ci:4.7.2@sha256:cdcca31e9194fd59a68a63f4b1b9c3981716819c520cd6f7966c5d72ca7246bd
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          lfs: true
+          persist-credentials: false
+
+      - uses: ./.github/actions/godot-prepare
+        with:
+          project-dir: ${{ env.GODOT_PROJECT_DIR }}
+          version: ${{ needs.version.outputs.version }}
+
+      - name: Export Android with the release key
+        working-directory: ${{ env.GODOT_PROJECT_DIR }}
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_ALIAS: ${{ secrets.ANDROID_KEYSTORE_ALIAS }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KEYSTORE_ALIAS" ] || [ -z "$KEYSTORE_PASSWORD" ]; then
+            echo "::error::BUILD_ANDROID is true but the ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_ALIAS or ANDROID_KEYSTORE_PASSWORD secret is missing from the release environment."
+            exit 1
+          fi
+          keystore="$RUNNER_TEMP/release.keystore"
+          trap 'rm -f "$keystore"' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$keystore"
+          export GODOT_ANDROID_KEYSTORE_RELEASE_PATH="$keystore"
+          export GODOT_ANDROID_KEYSTORE_RELEASE_USER="$KEYSTORE_ALIAS"
+          export GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD="$KEYSTORE_PASSWORD"
+          # Android only installs an update with a higher version code, so use the run number.
+          sed -i -E "s/^version\/code=.*/version\/code=${{ github.run_number }}/" export_presets.cfg
+          godot --headless --export-release android
+
+      - name: Check the export exists
+        run: |
+          if [ ! -s "${EXPORTS_DIR}/android/${PROJECT_NAME}.apk" ]; then
+            echo "::error::Missing or empty export: ${EXPORTS_DIR}/android/${PROJECT_NAME}.apk"
+            exit 1
+          fi
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: exports-android
+          path: ${{ env.EXPORTS_DIR }}
+          if-no-files-found: error
+          retention-days: ${{ env.ARTIFACT_RETENTION_DAYS }}
+
+  itch:
+    name: Upload to itch.io
+    needs: [version, build, android-release]
+    # android-release is skipped when Android is off, which must not stop the upload.
+    if: ${{ !cancelled() && needs.version.outputs.publish == 'true' && needs.version.outputs.itch == 'true' && needs.build.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.android-release.result) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: release
+    # Butler comes with the same image as the build job.
+    container:
+      image: barichello/godot-ci:4.7.2@sha256:cdcca31e9194fd59a68a63f4b1b9c3981716819c520cd6f7966c5d72ca7246bd
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      # Re-running only the failed jobs reuses the Version job, so its check for an old commit does
+      # not run again. Check here too, before anything is published.
+      - name: Refuse to publish an old commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$GITHUB_RUN_ATTEMPT" -le 1 ]; then exit 0; fi
+          # wget, because the Godot image has no curl.
+          tip=$(wget -qO- --header="Authorization: Bearer $GH_TOKEN" --header="Accept: application/vnd.github.sha" "https://api.github.com/repos/${GITHUB_REPOSITORY}/commits/main") || {
+            echo "::error::Could not read the newest commit on main, so this re-run was stopped to be safe."
+            exit 1
+          }
+          if [ "$tip" != "$GITHUB_SHA" ]; then
+            echo "::error::This is a re-run of a commit that is no longer the tip of main. Nothing was published. Run the workflow for the newest commit instead."
+            exit 1
+          fi
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: exports*
+          merge-multiple: true
+          path: ${{ env.EXPORTS_DIR }}
+
+      - name: Push builds with Butler
+        env:
+          BUTLER_API_KEY: ${{ secrets.BUTLER_API_KEY }}
+        run: |
+          if [ -z "$BUTLER_API_KEY" ]; then
+            echo "::error::The BUTLER_API_KEY secret is missing. Add it to the release environment (Settings > Environments > release)."
+            exit 1
+          fi
+          butler=$(command -v butler || echo /opt/butler/bin/butler)
+          target="${ITCHIO_USERNAME}/${PROJECT_NAME}"
+          if [ "$BUILD_WEB" = true ]; then
+            "$butler" push "${EXPORTS_DIR}/html/"                       "${target}:html"    --userversion "$VERSION"
+          fi
+          if [ "$BUILD_LINUX" = true ]; then
+            "$butler" push "${EXPORTS_DIR}/linux/${PROJECT_NAME}.zip"   "${target}:linux"   --userversion "$VERSION"
+          fi
+          if [ "$BUILD_MACOS" = true ]; then
+            "$butler" push "${EXPORTS_DIR}/macos/${PROJECT_NAME}.zip"   "${target}:mac"     --userversion "$VERSION"
+          fi
+          if [ "$BUILD_WINDOWS" = true ]; then
+            "$butler" push "${EXPORTS_DIR}/windows/"                    "${target}:windows" --userversion "$VERSION"
+          fi
+          if [ "$BUILD_ANDROID" = true ]; then
+            "$butler" push "${EXPORTS_DIR}/android/${PROJECT_NAME}.apk" "${target}:android" --userversion "$VERSION"
+          fi
+
+  steam:
+    name: Upload to Steam
+    needs: [version, build, android-release]
+    # android-release is skipped when Android is off, which must not stop the upload.
+    if: ${{ !cancelled() && needs.version.outputs.publish == 'true' && needs.version.outputs.steam == 'true' && needs.build.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.android-release.result) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: release
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      # Re-running only the failed jobs reuses the Version job, so its check for an old commit does
+      # not run again. Check here too, before anything is published.
+      - name: Refuse to publish an old commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$GITHUB_RUN_ATTEMPT" -le 1 ]; then exit 0; fi
+          # wget, because the Godot image has no curl.
+          tip=$(wget -qO- --header="Authorization: Bearer $GH_TOKEN" --header="Accept: application/vnd.github.sha" "https://api.github.com/repos/${GITHUB_REPOSITORY}/commits/main") || {
+            echo "::error::Could not read the newest commit on main, so this re-run was stopped to be safe."
+            exit 1
+          }
+          if [ "$tip" != "$GITHUB_SHA" ]; then
+            echo "::error::This is a re-run of a commit that is no longer the tip of main. Nothing was published. Run the workflow for the newest commit instead."
+            exit 1
+          fi
+
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: exports
+          path: ${{ env.EXPORTS_DIR }}
+
+      - name: Upload to Steam
+        env:
+          STEAM_USERNAME: ${{ secrets.STEAM_USERNAME }}
+          STEAM_PASSWORD: ${{ secrets.STEAM_PASSWORD }}
+          STEAM_CONFIG_VDF: ${{ secrets.STEAM_CONFIG_VDF }}
+        run: bash .github/scripts/steam-upload.sh
+
+  gog:
+    name: Upload to GOG
+    needs: [version, build, android-release]
+    # android-release is skipped when Android is off, which must not stop the upload.
+    if: ${{ !cancelled() && needs.version.outputs.publish == 'true' && needs.version.outputs.gog == 'true' && needs.build.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.android-release.result) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: release
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      # Re-running only the failed jobs reuses the Version job, so its check for an old commit does
+      # not run again. Check here too, before anything is published.
+      - name: Refuse to publish an old commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$GITHUB_RUN_ATTEMPT" -le 1 ]; then exit 0; fi
+          tip=$(curl -fsS -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github.sha" "https://api.github.com/repos/${GITHUB_REPOSITORY}/commits/main") || {
+            echo "::error::Could not read the newest commit on main, so this re-run was stopped to be safe."
+            exit 1
+          }
+          if [ "$tip" != "$GITHUB_SHA" ]; then
+            echo "::error::This is a re-run of a commit that is no longer the tip of main. Nothing was published. Run the workflow for the newest commit instead."
+            exit 1
+          fi
+
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: |
+            .github/scripts
+            ${{ env.GOG_PROJECT_DIR }}
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: exports
+          path: ${{ env.EXPORTS_DIR }}
+
+      - name: Upload to GOG
+        env:
+          GOG_USERNAME: ${{ secrets.GOG_USERNAME }}
+          GOG_PASSWORD: ${{ secrets.GOG_PASSWORD }}
+          GOG_CLIENT_SECRET: ${{ secrets.GOG_CLIENT_SECRET }}
+          GOG_PIPELINE_BUILDER_URL: ${{ secrets.GOG_PIPELINE_BUILDER_URL }}
+          GOG_PIPELINE_BUILDER_SHA256: ${{ secrets.GOG_PIPELINE_BUILDER_SHA256 }}
+        run: bash .github/scripts/gog-upload.sh
+  release:
+    name: GitHub release
+    needs: [version, build, android-release]
+    if: ${{ !cancelled() && needs.version.outputs.publish == 'true' && needs.build.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.android-release.result) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: release
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ needs.version.outputs.tag }}
+      NOTES_ITCH: ${{ needs.version.outputs.itch }}
+    steps:
+      # Re-running only the failed jobs reuses the Version job, so its check for an old commit does
+      # not run again. Check here too, before anything is published.
+      - name: Refuse to publish an old commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$GITHUB_RUN_ATTEMPT" -le 1 ]; then exit 0; fi
+          # wget, because the Godot image has no curl.
+          tip=$(wget -qO- --header="Authorization: Bearer $GH_TOKEN" --header="Accept: application/vnd.github.sha" "https://api.github.com/repos/${GITHUB_REPOSITORY}/commits/main") || {
+            echo "::error::Could not read the newest commit on main, so this re-run was stopped to be safe."
+            exit 1
+          }
+          if [ "$tip" != "$GITHUB_SHA" ]; then
+            echo "::error::This is a re-run of a commit that is no longer the tip of main. Nothing was published. Run the workflow for the newest commit instead."
+            exit 1
+          fi
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: exports*
+          merge-multiple: true
+          path: ${{ env.EXPORTS_DIR }}
+
+      - name: Package the builds
+        run: |
+          out="$GITHUB_WORKSPACE/release-files"
+          mkdir "$out"
+          if [ "$BUILD_WEB" = true ]; then
+            (cd "${EXPORTS_DIR}/html" && zip -qr "$out/${PROJECT_NAME}-${TAG}-web.zip" .)
+          fi
+          if [ "$BUILD_WINDOWS" = true ]; then
+            (cd "${EXPORTS_DIR}/windows" && zip -qr "$out/${PROJECT_NAME}-${TAG}-windows.zip" .)
+          fi
+          if [ "$BUILD_LINUX" = true ]; then
+            cp "${EXPORTS_DIR}/linux/${PROJECT_NAME}.zip" "$out/${PROJECT_NAME}-${TAG}-linux.zip"
+          fi
+          if [ "$BUILD_MACOS" = true ]; then
+            cp "${EXPORTS_DIR}/macos/${PROJECT_NAME}.zip" "$out/${PROJECT_NAME}-${TAG}-macos.zip"
+          fi
+          if [ "$BUILD_ANDROID" = true ]; then
+            cp "${EXPORTS_DIR}/android/${PROJECT_NAME}.apk" "$out/${PROJECT_NAME}-${TAG}-android.apk"
+          fi
+          ls -l "$out"
+
+      # Creating the release also creates the tag, on the exact commit that was built.
+      # A tag name must never end up on two commits, so refuse to touch a tag that belongs to
+      # another commit. This can happen after a failed run when a later push picked the same tag.
+      # A missing tag makes the lookup fail with an error body on stdout, so the fallback assignment
+      # must discard it.
+      - name: Create or update the release
+        run: |
+          tag_commit=$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${TAG}" --jq .object.sha 2>/dev/null) || tag_commit=""
+          if [ -n "$tag_commit" ] && [ "$tag_commit" != "$GITHUB_SHA" ]; then
+            echo "::error::Tag $TAG already points to $tag_commit, not to this commit ($GITHUB_SHA). Nothing was changed. Re-run the workflow for the newest commit on main instead."
+            exit 1
+          fi
+          notes="Release $TAG"
+          if [ "$NOTES_ITCH" = true ]; then
+            notes="Play or download on itch.io: https://${ITCHIO_USERNAME}.itch.io/${PROJECT_NAME}"
+          fi
+          flags=()
+          case "$RELEASE_TYPE" in
+            draft) flags+=(--draft) ;;
+            prerelease) flags+=(--prerelease) ;;
+          esac
+          # A draft has no tag yet, so look for it in the list of releases. A draft for this commit is replaced.
+          # A draft for another commit is left alone, because publishing it would tag the wrong commit.
+          existing=$(gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=100" --jq '[.[] | select(.tag_name == env.TAG)][0] | if . == null then "" else "\(.id) \(.draft) \(.target_commitish)" end' 2>/dev/null) || existing=""
+          read -r release_id release_draft release_commit <<<"$existing"
+          if [ -n "$release_id" ] && [ "$release_draft" = true ]; then
+            if [ "$release_commit" != "$GITHUB_SHA" ]; then
+              echo "::error::A draft release for $TAG already exists for another commit. Publish it or delete it on the Releases page, then re-run this workflow."
+              exit 1
+            fi
+            gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/${release_id}" >/dev/null
+            release_id=""
+          fi
+          for attempt in 1 2 3; do
+            if [ -n "$release_id" ]; then
+              gh release upload "$TAG" "$GITHUB_WORKSPACE"/release-files/* --clobber --repo "$GITHUB_REPOSITORY" && exit 0
+            else
+              gh release create "$TAG" "$GITHUB_WORKSPACE"/release-files/* \
+                --repo "$GITHUB_REPOSITORY" \
+                --target "$GITHUB_SHA" \
+                --title "$TAG" \
+                "${flags[@]}" \
+                --generate-notes \
+                --notes "$notes" && exit 0
+            fi
+            echo "Attempt $attempt failed, trying again in 15 seconds."
+            sleep 15
+          done
+          exit 1
+
+      - name: Announce the release
+        if: ${{ env.ANNOUNCE != 'none' && env.RELEASE_TYPE != 'draft' }}
+        # A failed announcement must not turn a finished release red.
+        continue-on-error: true
+        env:
+          WEBHOOK_URL: ${{ secrets.ANNOUNCE_WEBHOOK_URL }}
+        run: |
+          if [ -z "$WEBHOOK_URL" ]; then
+            echo "::warning::ANNOUNCE is $ANNOUNCE, but the ANNOUNCE_WEBHOOK_URL secret is missing from the release environment."
+            exit 0
+          fi
+          text="New release ${TAG} of ${PROJECT_NAME}: https://github.com/${GITHUB_REPOSITORY}/releases/tag/${TAG}"
+          case "$ANNOUNCE" in
+            discord) body=$(jq -n --arg text "$text" '{content: $text}') ;;
+            slack) body=$(jq -n --arg text "$text" '{text: $text}') ;;
+          esac
+          curl -fsS --retry 3 -H "Content-Type: application/json" -d "$body" "$WEBHOOK_URL"
+
+  pages:
+    name: GitHub Pages
+    needs: [version, build]
+    if: ${{ !cancelled() && needs.version.outputs.publish == 'true' && needs.version.outputs.pages == 'true' && needs.build.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      # Re-running only the failed jobs reuses the Version job, so its check for an old commit does
+      # not run again. Check here too, before anything is published.
+      - name: Refuse to publish an old commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$GITHUB_RUN_ATTEMPT" -le 1 ]; then exit 0; fi
+          tip=$(curl -fsS -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github.sha" "https://api.github.com/repos/${GITHUB_REPOSITORY}/commits/main") || {
+            echo "::error::Could not read the newest commit on main, so this re-run was stopped to be safe."
+            exit 1
+          }
+          if [ "$tip" != "$GITHUB_SHA" ]; then
+            echo "::error::This is a re-run of a commit that is no longer the tip of main. Nothing was published. Run the workflow for the newest commit instead."
+            exit 1
+          fi
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: exports
+          path: ${{ env.EXPORTS_DIR }}
+      - uses: actions/configure-pages@v6
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: ${{ env.EXPORTS_DIR }}/html
+      - id: deploy
+        uses: actions/deploy-pages@v5

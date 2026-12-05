@@ -1,0 +1,4 @@
+*.keystore
+*.base64
+*.jks
+*.p12

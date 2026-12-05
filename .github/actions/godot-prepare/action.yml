@@ -1,0 +1,87 @@
+name: Prepare Godot project
+description: >
+  Makes the export templates visible, checks the Godot version, writes the release version into
+  project.godot, imports the assets and creates the export folders. Run it after checkout,
+  inside the Godot container.
+
+inputs:
+  project-dir:
+    description: Folder that contains project.godot
+    required: true
+  version:
+    description: Version to write into project.godot, for example v1.2.3.45
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Check the project folder
+      shell: bash
+      env:
+        PROJECT_DIR: ${{ inputs.project-dir }}
+      run: |
+        if [ ! -f "$PROJECT_DIR/project.godot" ]; then
+          echo "::error::There is no project.godot in '$PROJECT_DIR'. Check GODOT_PROJECT_DIR in the env block of .github/workflows/ci.yml."
+          exit 1
+        fi
+
+    # The image keeps Godot's settings and templates under /root, but the runner uses
+    # another home directory.
+    - name: Make the export templates visible
+      shell: bash
+      run: |
+        if [ "$HOME" != /root ]; then
+          mkdir -p ~/.local/share/godot ~/.config/godot
+          cp -R /root/.local/share/godot/export_templates ~/.local/share/godot/
+          cp -R /root/.config/godot/. ~/.config/godot/
+        fi
+        godot --version 2>/dev/null | head -n1 || true
+
+    # Saving a project with a newer Godot changes config/features, and the build would then
+    # export with a different engine than the one the team uses.
+    - name: Check the Godot version
+      shell: bash
+      working-directory: ${{ inputs.project-dir }}
+      run: |
+        engine=$(godot --version 2>/dev/null | head -n1 | sed -E 's/^([0-9]+\.[0-9]+).*/\1/')
+        features=$(grep -m1 '^config/features=' project.godot || true)
+        project=$(sed -E 's/^config\/features=PackedStringArray\("([0-9]+\.[0-9]+)".*/\1/' <<<"$features")
+        if ! [[ "$engine" =~ ^[0-9]+\.[0-9]+$ ]] || ! [[ "$project" =~ ^[0-9]+\.[0-9]+$ ]]; then
+          echo "::warning::Could not compare the Godot versions (build image: '$engine', project: '$project')."
+          exit 0
+        fi
+        if [ "$engine" != "$project" ]; then
+          echo "::error::The project was last saved with Godot $project, but the build image has Godot $engine. Everyone on the team has to use the same Godot version. Either open the project in Godot $engine, or update the image (see docs/guides/releases.md)."
+          exit 1
+        fi
+        echo "Godot $engine matches the project."
+
+    # Godot shows this value in the exported game, so strip the leading "v". It has to stay
+    # numeric, with dots only, because macOS rejects other characters in a version number.
+    - name: Write the version into project.godot
+      shell: bash
+      working-directory: ${{ inputs.project-dir }}
+      env:
+        VERSION: ${{ inputs.version }}
+      run: |
+        if ! grep -q '^config/version=' project.godot; then
+          echo "::error::project.godot has no config/version line under [application]. Add one, or run tools/local-project-setup/run.sh."
+          exit 1
+        fi
+        sed -i "s/^config\/version=.*/config\/version=\"${VERSION#v}\"/" project.godot
+        grep '^config/version=' project.godot
+
+    - name: Import assets
+      shell: bash
+      working-directory: ${{ inputs.project-dir }}
+      run: godot --headless --import
+
+    # Godot does not always create the folders the presets export into.
+    - name: Create the export folders
+      shell: bash
+      working-directory: ${{ inputs.project-dir }}
+      run: |
+        grep -E '^export_path="' export_presets.cfg | sed -E 's/^export_path="(.*)"$/\1/' | while read -r path; do
+          [ -n "$path" ] && mkdir -p "$(dirname "$path")"
+        done
+        true

@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!--
+  Steam library logo, 1280 px wide and/or 720 px tall, PNG (required). Shown on top of the library hero.
+  Only your game's logotype and an optional logomark, on a transparent background, with no other words.
+  Make the logo touch the full width (1280 px) or the full height (720 px) of the page. Then crop or resize the page
+  to the logo (Edit > Resize Page to Selection) if it should not be 1280 x 720.
+  The page colour is dark so that you can see light text. The PNG is transparent. Light colours suit a logo over art.
+  Export: File > Export (Ctrl+Shift+E), "Page", PNG at 96 dpi. See artwork/README.md.
+-->
+<svg
+   xmlns="http://www.w3.org/2000/svg"
+   xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
+   xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"
+   width="1280px"
+   height="720px"
+   viewBox="0 0 1280 720"
+   version="1.1"
+   inkscape:version="1.3"
+   inkscape:export-filename="library-logo.png"
+   inkscape:export-xdpi="96"
+   inkscape:export-ydpi="96">
+  <title>Steam library logo, 1280 x 720 px</title>
+  <sodipodi:namedview
+     pagecolor="#1f2937"
+     bordercolor="#666666"
+     borderopacity="1"
+     inkscape:pageshadow="2"
+     inkscape:pageopacity="0"
+     inkscape:document-units="px"
+     showguides="true"
+     inkscape:guide-bbox="true">
+    <sodipodi:guide position="40,0" orientation="1,0" />
+    <sodipodi:guide position="1240,0" orientation="1,0" />
+    <sodipodi:guide position="0,40" orientation="0,-1" />
+    <sodipodi:guide position="0,680" orientation="0,-1" />
+  </sodipodi:namedview>
+
+  <g inkscape:groupmode="layer" inkscape:label="Artwork (replace the placeholder)" id="layer-artwork">
+    <circle id="mark-placeholder" cx="220" cy="360" r="130" fill="#f59e0b" />
+  </g>
+
+  <g inkscape:groupmode="layer" inkscape:label="Text" id="layer-text">
+    <text id="title" x="400" y="395" font-family="sans-serif" font-size="130" font-weight="bold" fill="#ffffff">Game Title</text>
+  </g></svg>

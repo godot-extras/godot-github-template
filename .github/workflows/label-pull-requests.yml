@@ -1,0 +1,72 @@
+# Labels for pull requests: what part of the repository changed, and the release size from the
+# [increment:...] marker in the title or description.
+# Optional: delete this file if you do not want it.
+#
+# This uses the pull_request trigger, so it only labels pull requests from branches in this repository.
+# A pull request from a fork gets a read-only token, so it is skipped here. Using pull_request_target to
+# label forks is possible, but it runs with write access, so it must never check out or run the pull
+# request's code. It is not used because a plain pull_request_target workflow can run with more
+# access than this workflow needs.
+name: Label pull requests
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+
+jobs:
+  areas:
+    name: Label by changed files
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      # The rules are in .github/labeler.yml.
+      - uses: actions/labeler@v7
+        with:
+          sync-labels: true
+
+  release-size:
+    name: Label the release size
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      NUMBER: ${{ github.event.pull_request.number }}
+      TITLE: ${{ github.event.pull_request.title }}
+      BODY: ${{ github.event.pull_request.body }}
+    steps:
+      # The release size is read from the squashed commit message, which is the title and the description.
+      # The workflow in ci.yml reads the same markers, so keep the patterns in step.
+      - name: Add the release label
+        run: |
+          text=$(printf '%s\n%s\n' "$TITLE" "$BODY")
+          label=""
+          # "none" wins, the same as in ci.yml, where it stops the release.
+          if grep -qiE '\[increment:[[:space:]]*none\]' <<<"$text"; then
+            label="release: none"
+          elif grep -qiE '\[increment:[[:space:]]*major\]' <<<"$text"; then
+            label="release: major"
+          elif grep -qiE '\[increment:[[:space:]]*minor\]' <<<"$text"; then
+            label="release: minor"
+          fi
+
+          while IFS= read -r old; do
+            if [ -n "$old" ] && [ "$old" != "$label" ]; then
+              gh pr edit "$NUMBER" --repo "$REPO" --remove-label "$old"
+            fi
+          done < <(gh pr view "$NUMBER" --repo "$REPO" --json labels --jq '.labels[].name | select(startswith("release: "))')
+
+          if [ -n "$label" ]; then
+            gh label create "$label" --repo "$REPO" --color 1d76db 2>/dev/null || true
+            gh pr edit "$NUMBER" --repo "$REPO" --add-label "$label"
+          fi

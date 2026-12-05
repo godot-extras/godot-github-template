@@ -1,0 +1,8 @@
+# Build Directories
+exports/**
+!exports/**/
+!exports/**/.gitkeep
+# Signing keys and secrets must never be committed
+*.keystore
+*.base64
+.env

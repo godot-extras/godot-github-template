@@ -1,0 +1,37 @@
+{
+  "project": {
+    "baseProductId": "REPLACE_BASE_PRODUCT_ID",
+    "clientId": "REPLACE_CLIENT_ID",
+    "clientSecret": "",
+    "installDirectory": "REPLACE_GAME_NAME",
+    "name": "REPLACE_GAME_NAME",
+    "platform": "windows",
+    "version": "",
+    "scriptInterpreter": true,
+    "dependencies": [],
+    "products": [
+      {
+        "depots": [
+          {
+            "folder": "set by the upload script",
+            "languages": ["en-US"],
+            "name": "REPLACE_GAME_NAME-windows"
+          }
+        ],
+        "name": "REPLACE_GAME_NAME",
+        "productId": "REPLACE_BASE_PRODUCT_ID",
+        "tasks": [
+          {
+            "category": "game",
+            "isPrimary": true,
+            "languages": ["en-US"],
+            "name": "REPLACE_GAME_NAME",
+            "osBitness": ["64"],
+            "path": "REPLACE_EXECUTABLE.exe",
+            "type": "FileTask"
+          }
+        ]
+      }
+    ]
+  }
+}

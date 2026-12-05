@@ -1,0 +1,11 @@
+version: 2
+updates:
+  # Keeps the actions in .github/workflows up to date, in one pull request a month.
+  # The Godot image is pinned by hand, see docs/guides/releases.md.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]

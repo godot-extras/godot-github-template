@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!--
+  Steam library hero, 3840 x 1240 px, PNG (required). Steam makes a 1920 x 620 copy.
+  Shown at the top of the library page for your game. This image cannot contain text.
+  The guides follow Valve's current template: the box in the middle (x 420 to 3411, y 177 to 914) is never
+  obstructed. The strips around it are shown or hidden depending on the window width, and the bottom 200 px (below
+  the lowest guide) is only seen through a semi-transparent element, but the art must still run into it. Keep faces
+  and key details inside the box and let the art run across the whole page.
+  Export: File > Export (Ctrl+Shift+E), "Page", PNG at 96 dpi. See artwork/README.md.
+-->
+<svg
+   xmlns="http://www.w3.org/2000/svg"
+   xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
+   xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"
+   width="3840px"
+   height="1240px"
+   viewBox="0 0 3840 1240"
+   version="1.1"
+   inkscape:version="1.3"
+   inkscape:export-filename="library-hero.png"
+   inkscape:export-xdpi="96"
+   inkscape:export-ydpi="96">
+  <title>Steam library hero, 3840 x 1240 px</title>
+  <sodipodi:namedview
+     pagecolor="#ffffff"
+     bordercolor="#666666"
+     borderopacity="1"
+     inkscape:pageshadow="2"
+     inkscape:pageopacity="0"
+     inkscape:document-units="px"
+     showguides="true"
+     inkscape:guide-bbox="true">
+    <sodipodi:guide position="420,0" orientation="1,0" />
+    <sodipodi:guide position="3412,0" orientation="1,0" />
+    <sodipodi:guide position="0,177" orientation="0,-1" />
+    <sodipodi:guide position="0,915" orientation="0,-1" />
+    <sodipodi:guide position="0,1040" orientation="0,-1" />
+  </sodipodi:namedview>
+
+  <g inkscape:groupmode="layer" inkscape:label="Artwork (replace the placeholder)" id="layer-artwork">
+    <rect id="art-placeholder" x="0" y="0" width="3840" height="1240" fill="#374151" />
+    <text x="1920" y="640" font-family="sans-serif" font-size="64" fill="#d1d5db" text-anchor="middle">Your key art here. Keep faces and key details inside the guides.</text>
+  </g></svg>

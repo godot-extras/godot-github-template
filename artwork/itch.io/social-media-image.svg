@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!--
+  itch.io social media image, 600 x 315 px.
+  Shown when your game is linked on social media. Sites crop differently, so keep important content inside the
+  guides (a 30 px safe margin) and keep the background solid.
+  Export: File > Export (Ctrl+Shift+E), "Page", PNG at 96 dpi. See artwork/README.md.
+-->
+<svg
+   xmlns="http://www.w3.org/2000/svg"
+   xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
+   xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"
+   width="600px"
+   height="315px"
+   viewBox="0 0 600 315"
+   version="1.1"
+   inkscape:version="1.3"
+   inkscape:export-filename="social-media-image.png"
+   inkscape:export-xdpi="96"
+   inkscape:export-ydpi="96">
+  <title>itch.io social media image, 600 x 315 px</title>
+  <sodipodi:namedview
+     pagecolor="#ffffff"
+     bordercolor="#666666"
+     borderopacity="1"
+     inkscape:pageshadow="2"
+     inkscape:pageopacity="0"
+     inkscape:document-units="px"
+     showguides="true"
+     inkscape:guide-bbox="true">
+    <sodipodi:guide position="30,0" orientation="1,0" />
+    <sodipodi:guide position="570,0" orientation="1,0" />
+    <sodipodi:guide position="0,30" orientation="0,-1" />
+    <sodipodi:guide position="0,285" orientation="0,-1" />
+  </sodipodi:namedview>
+
+  <g inkscape:groupmode="layer" inkscape:label="Background" id="layer-background">
+    <rect id="background" x="0" y="0" width="600" height="315" fill="#1f2937" />
+  </g>
+
+  <g inkscape:groupmode="layer" inkscape:label="Artwork (replace the placeholder)" id="layer-artwork">
+    <rect id="art-placeholder" x="331" y="31" width="238" height="253" rx="10" fill="#374151" stroke="#9ca3af" stroke-width="2" stroke-dasharray="10 6" />
+    <text x="450" y="164" font-family="sans-serif" font-size="20" fill="#d1d5db" text-anchor="middle">Your artwork here</text>
+  </g>
+
+  <g inkscape:groupmode="layer" inkscape:label="Text" id="layer-text">
+    <text id="title" x="30" y="150" font-family="sans-serif" font-size="44" font-weight="bold" fill="#ffffff">Game Title</text>
+    <text id="tagline" x="30" y="190" font-family="sans-serif" font-size="24" fill="#f59e0b">A short tagline</text>
+  </g>
+</svg>

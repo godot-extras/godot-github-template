@@ -1,0 +1,124 @@
+# Labels for issues: the game version and platform from the bug report form, a hint when the reported
+# version is old, and a "needs-triage" label until someone looks at the issue.
+# Optional: delete this file if you do not want it. It uses no third-party actions.
+# The issue text is untrusted, so it is only read from the environment, never put into a script.
+name: Label issues
+
+on:
+  issues:
+    types: [opened, edited, labeled, assigned]
+
+permissions:
+  contents: read
+
+env:
+  GH_TOKEN: ${{ github.token }}
+  REPO: ${{ github.repository }}
+  NUMBER: ${{ github.event.issue.number }}
+
+jobs:
+  bug-labels:
+    name: Version and platform labels
+    # Only issues made with the bug report form have a "Game version" answer.
+    if: (github.event.action == 'opened' || github.event.action == 'edited') && contains(github.event.issue.body, '### Game version')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    env:
+      BODY: ${{ github.event.issue.body }}
+      ACTION: ${{ github.event.action }}
+    steps:
+      - name: Add the labels
+        run: |
+          # The answer to a form question is the first non-empty line under its "### " heading.
+          answer() {
+            printf '%s\n' "$BODY" | tr -d '\r' | awk -v heading="### $1" '
+              $0 == heading { found=1; next }
+              found && /^### / { exit }
+              found && NF { print; exit }'
+          }
+
+          # Swaps the issue's labels that start with a prefix for one new label (or none).
+          set_label() {
+            local prefix="$1" label="$2" color="$3" old
+            while IFS= read -r old; do
+              if [ -n "$old" ] && [ "$old" != "$label" ]; then
+                gh issue edit "$NUMBER" --repo "$REPO" --remove-label "$old"
+              fi
+            done < <(gh issue view "$NUMBER" --repo "$REPO" --json labels --jq ".labels[].name | select(startswith(\"$prefix\"))")
+            if [ -n "$label" ]; then
+              gh label create "$label" --repo "$REPO" --color "$color" 2>/dev/null || true
+              gh issue edit "$NUMBER" --repo "$REPO" --add-label "$label"
+            fi
+          }
+
+          # Version: v1.2.4 or 1.2.4, with an optional build number (v1.2.4.57), cut back to three parts.
+          reported=""
+          version_answer=$(answer "Game version")
+          if [[ "$version_answer" =~ ^[[:space:]]*[vV]?([0-9]+\.[0-9]+\.[0-9]+)(\.[0-9]+)?[[:space:]]*$ ]]; then
+            reported="v${BASH_REMATCH[1]}"
+            set_label "version: " "version: $reported" 5319e7
+          else
+            set_label "version: " "version: unknown" 5319e7
+          fi
+
+          # Platform: the dropdown text in the form, for example "Web (itch.io)" or "Windows".
+          platform_answer=$(answer "Where do you play?")
+          platform=""
+          case "$platform_answer" in
+            Web*) platform=web ;;
+            Windows*) platform=windows ;;
+            Linux*) platform=linux ;;
+            macOS*) platform=macos ;;
+            Android*) platform=android ;;
+          esac
+          set_label "platform: " "${platform:+platform: $platform}" 0e8a16
+
+          # Old version: older than the latest release. Label it, and comment once when the issue is opened.
+          latest=$(gh api "repos/${REPO}/releases/latest" --jq .tag_name 2>/dev/null) || latest=""
+          outdated=""
+          if [[ -n "$reported" && "$latest" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ && "$reported" != "$latest" ]]; then
+            first=$(printf '%s\n%s\n' "$reported" "$latest" | sort -V | head -n1)
+            if [ "$first" = "$reported" ]; then outdated=yes; fi
+          fi
+          if [ -n "$outdated" ]; then
+            gh label create "outdated-version" --repo "$REPO" --color fbca04 --description "Reported on an older release" 2>/dev/null || true
+            gh issue edit "$NUMBER" --repo "$REPO" --add-label "outdated-version"
+            if [ "$ACTION" = opened ]; then
+              gh issue comment "$NUMBER" --repo "$REPO" --body "Thanks for the report. You wrote **${reported}**, and the latest release is **${latest}**. Please try the latest release if you can, and tell us if the problem is still there."
+            fi
+          else
+            gh issue edit "$NUMBER" --repo "$REPO" --remove-label "outdated-version" 2>/dev/null || true
+          fi
+
+  new-issue:
+    name: Mark as needing triage
+    if: github.event.action == 'opened'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Add needs-triage
+        run: |
+          gh label create "needs-triage" --repo "$REPO" --color d93f0b --description "Nobody has looked at this yet" 2>/dev/null || true
+          gh issue edit "$NUMBER" --repo "$REPO" --add-label "needs-triage"
+
+  triaged:
+    name: Remove needs-triage
+    # Someone other than the author adds a label or an assignee. The form's own labels, added by the
+    # author when the issue is created, do not count.
+    if: >-
+      (github.event.action == 'labeled' || github.event.action == 'assigned')
+      && github.event.sender.type != 'Bot'
+      && github.event.sender.login != github.event.issue.user.login
+      && github.event.label.name != 'needs-triage'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Remove needs-triage
+        run: gh issue edit "$NUMBER" --repo "$REPO" --remove-label "needs-triage" 2>/dev/null || true

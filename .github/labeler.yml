@@ -1,0 +1,14 @@
+# Rules for .github/workflows/label-pull-requests.yml. Each key is a label, and it is added to a pull
+# request that changes a matching file. Change the folders to match your repository.
+docs:
+  - changed-files:
+      - any-glob-to-any-file: ["docs/**", "**/*.md"]
+workflow:
+  - changed-files:
+      - any-glob-to-any-file: [".github/**"]
+project:
+  - changed-files:
+      - any-glob-to-any-file: ["project/**"]
+tools:
+  - changed-files:
+      - any-glob-to-any-file: ["tools/**"]

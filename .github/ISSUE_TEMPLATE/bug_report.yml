@@ -1,0 +1,51 @@
+name: Bug report
+description: Something in the game does not work as it should
+title: "[Bug]: "
+labels: ["bug"]
+type: Bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for helping to improve the game. The more detail you give, the faster it can be fixed.
+  - type: input
+    id: version
+    attributes:
+      label: Game version
+      description: Shown on the release page you downloaded from, or on the itch.io page.
+      placeholder: v1.2.4
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Where do you play?
+      options:
+        - Web (itch.io)
+        - Windows
+        - Linux
+        - macOS
+        - Android
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we see it happen?
+      description: The steps to make the problem appear, as exactly as you can.
+      placeholder: |
+        1. Start a new game
+        2. Press jump twice
+        3. See the problem
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything else?
+      description: Screenshots, a short video, or error text. You can drag files into this box.
